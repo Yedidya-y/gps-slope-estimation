@@ -39,9 +39,36 @@
       "referenceWindow_m": 100
     },
     "noise": {
-      "whiteStd_m": 0.5,
-      "driftStd_m": 2,
-      "driftTimeConstant_s": 60
+      "std_m": 1.96,
+      "correlationTime_s": 54.2,
+      "smoothingTime_s": 5.19
+    },
+    "walk": {
+      "skip_s": 180,
+      "maxGap_s": 40,
+      "minSeparation_s": 120,
+      "radius_m": 3,
+      "paceRatio": 1.5,
+      "minPairs": 30,
+      "lags_s": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        8,
+        10,
+        12,
+        15,
+        20,
+        25,
+        30,
+        40,
+        50,
+        60
+      ],
+      "numRefits": 200
     },
     "movingAverage": {
       "window_samples": [
@@ -142,14 +169,15 @@
         0.23713737056616552,
         0.31622776601683794
       ],
-      "measurementStd_m": 2.0615528128088303,
+      "measurementStd_m": 1.96,
       "initialSlopeStd": 0.1
     },
     "minSpeed_mps": 1,
     "numTrials": 200,
     "randomSeed": 1,
     "evaluationStart_s": 30,
-    "exampleDelay_s": 5,
+    "requiredDelay_s": 5,
+    "noiseCaseTrials": 20,
     "exampleWindow_s": [
       1000,
       2000
