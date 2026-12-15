@@ -72,6 +72,10 @@ The range covers the uncertainty of the noise measurement. For comparison, unfil
 
 All values are in [results/results.csv](results/results.csv) and [results/requirement.csv](results/requirement.csv).
 
+## Conclusions
+
+I chose a 10-sample moving average, because it is almost as accurate as the Kalman filter and much simpler. Stronger filtering reduces the error but delays the display, and an error of about 1.8% remains even at a delay of 45 s, because the GPS error changes as slowly as the slope itself. The next step is therefore to test a barometric pressure sensor, not a more complex filter.
+
 ## Limitations
 
 - The noise comes from one walk with a phone. The GPS module on the bike may behave differently, also because of the higher speed.
@@ -79,6 +83,7 @@ All values are in [results/results.csv](results/results.csv) and [results/requir
 - Distance travelled is known without error. On the bike it would come from the wheel sensor.
 - The reference slope of the recorded ride is realistic, but it is not a survey of the road.
 - The Kalman filter treats the altitude error as white noise, which does not match the measurement.
+
 ## Running it
 
 Requires MATLAB (developed on R2025b). No toolboxes are needed.
@@ -94,10 +99,11 @@ To measure noise on another walk, record NMEA with GPSTest on a route that passe
 
 ## Next steps
 
-- [ ] Choose a filter and tuning, and explain the choice
+- [x] Choose a filter and tuning, and explain the choice
 - [ ] Repeat the noise measurement with the GPS module of the bike computer
 - [ ] Compare with a barometric pressure sensor
 - [ ] Implement the chosen method on the ESP32
+
 ## License
 
 [MIT](LICENSE)
