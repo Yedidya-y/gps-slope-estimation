@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מקליט גובה GPS</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 0 auto; padding: 28px 24px; max-width: 900px; color: #191919; background: #fff; }
+  h1 { font-size: 24px; margin: 0 0 20px; }
+  .address { direction: ltr; display: inline-block; font: 600 22px ui-monospace, Consolas, monospace; user-select: all; }
+  .label { color: #555; margin: 0 0 4px; }
+  .numbers { display: flex; flex-wrap: wrap; gap: 12px 40px; margin: 28px 0 16px; }
+  .numbers b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+  .numbers span { color: #555; }
+  svg { width: 100%; height: auto; direction: ltr; }
+  svg text { font-size: 12px; fill: #666; }
+  #state { min-height: 1.5em; }
+</style>
+</head>
+<body>
+<h1>מקליט גובה GPS</h1>
+<p class="label">פתח בכרום בטלפון:</p>
+<p><span class="address" id="url"></span></p>
+<p id="state" role="status">ממתין לטלפון.</p>
+<div class="numbers">
+  <div><b id="duration">0:00</b><span>זמן הקלטה</span></div>
+  <div><b id="count">0</b><span>דגימות עם גובה</span></div>
+  <div><b id="interval">–</b><span>שניות בין דגימות (חציון)</span></div>
+  <div><b id="std">–</b><span>סטיית תקן של הגובה, מ׳</span></div>
+</div>
+<p class="label">גובה ביחס לממוצע, במטרים <span id="hover"></span></p>
+<svg id="chart" viewBox="0 0 850 300" role="img" aria-label="גובה לאורך זמן"></svg>
+<script>
+const $ = id => document.getElementById(id);
+const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+const L = 45, R = 840, TOP = 10, BOTTOM = 270;
+let points = [], mean = 0;
+
+function draw() {
+  const last = Math.max(points[points.length - 1][0], 1);
+  const limit = Math.max(1, ...points.map(p => Math.abs(p[1] - mean)));
+  const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(s => limit / s <= 3) || 5000;
+  const top = Math.ceil(limit / step) * step;
+  const x = t => L + (R - L) * t / last, y = a => TOP + (BOTTOM - TOP) * (top - a) / (2 * top);
+  let svg = '';
+  for (let a = -top; a <= top + 1e-9; a += step)
+    svg += `<line x1="${L}" x2="${R}" y1="${y(a)}" y2="${y(a)}" stroke="#e7e7e7"/><text x="${L - 6}" y="${y(a) + 4}" text-anchor="end">${+a.toFixed(1)}</text>`;
+  for (let i = 0; i <= 4; i++)
+    svg += `<text x="${x(last * i / 4)}" y="292" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${clock(last * i / 4)}</text>`;
+  svg += `<polyline fill="none" stroke="#257de0" stroke-width="1.5" points="${points.map(p => x(p[0]).toFixed(1) + ',' + y(p[1] - mean).toFixed(1)).join(' ')}"/>`;
+  $('chart').innerHTML = svg;
+}
+
+$('chart').onmousemove = e => {
+  if (points.length < 2) return;
+  const box = $('chart').getBoundingClientRect();
+  const t = ((e.clientX - box.left) / box.width * 850 - L) / (R - L) * points[points.length - 1][0];
+  const p = points.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a);
+  $('hover').textContent = `· בזמן ${clock(p[0])}: ‎${(p[1] - mean).toFixed(1)}`;
+};
+$('chart').onmouseleave = () => { $('hover').textContent = ''; };
+
+async function update() {
+  try {
+    const s = await (await fetch('/status')).json();
+    $('url').textContent = s.phoneUrl;
+    if (s.samples) {
+      const all = s.samples;
+      points = all.filter(p => p[1] !== null);
+      $('state').textContent = s.silence_s > 10 ? `לא התקבלו דגימות כבר ${s.silence_s} שניות.`
+        : points.length === 0 ? 'מחובר, אבל הטלפון עדיין לא מדווח גובה.' : 'מקליט.';
+      $('state').textContent += ` קובץ: ⁨${s.file}⁩`;
+      $('duration').textContent = clock(all.length ? all[all.length - 1][0] : 0);
+      $('count').textContent = points.length;
+      if (points.length > 1) {
+        const gaps = points.slice(1).map((p, i) => p[0] - points[i][0]).sort((a, b) => a - b);
+        $('interval').textContent = gaps[Math.floor(gaps.length / 2)].toFixed(1);
+        mean = points.reduce((sum, p) => sum + p[1], 0) / points.length;
+        $('std').textContent = Math.sqrt(points.reduce((sum, p) => sum + (p[1] - mean) ** 2, 0) / (points.length - 1)).toFixed(2);
+        draw();
+      }
+    }
+  } catch (e) {
+    $('state').textContent = 'התוכנה במחשב לא פועלת.';
+  }
+  setTimeout(update, 2000);
+}
+update();
+</script>
+</body>
+</html>

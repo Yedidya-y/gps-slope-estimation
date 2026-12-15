@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>הקלטת גובה</title>
+<style>
+  body { font: 18px system-ui, sans-serif; margin: 0; padding: 24px 20px; color: #191919; background: #fff; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  p { color: #555; margin: 0 0 20px; line-height: 1.5; }
+  button { width: 100%; padding: 18px; font: inherit; font-weight: 600; border: 0; border-radius: 12px; color: #fff; background: #1f66b8; }
+  button.stop { background: #b3261e; }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 14px 12px; margin: 24px 0; }
+  dt { color: #555; }
+  dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #message { min-height: 3em; color: #191919; }
+</style>
+</head>
+<body>
+<h1>הקלטת גובה GPS</h1>
+<p>הנח את הטלפון במקום קבוע ופתוח לשמיים. השאר את הדף פתוח ואת המסך דולק.</p>
+<button id="toggle">התחל הקלטה</button>
+<dl>
+  <dt>זמן</dt><dd id="elapsed">0:00</dd>
+  <dt>דגימות</dt><dd id="count">0</dd>
+  <dt>ממתינות לשליחה</dt><dd id="waiting">0</dd>
+  <dt>גובה</dt><dd id="altitude">–</dd>
+  <dt>דיוק גובה (לפי הטלפון)</dt><dd id="accuracy">–</dd>
+</dl>
+<p id="message" role="status">למחשב נשלחים רק הגובה והדיוק. המיקום שלך לא נשלח.</p>
+<script>
+const $ = id => document.getElementById(id);
+let watch = null, lock = null, session, started, sequence, unsent = [], sending = false;
+
+const field = x => x === null || x === undefined ? '' : x.toFixed(3);
+
+function onPosition(position) {
+  const c = position.coords;                       // latitude and longitude are not used
+  unsent.push([sequence++, Math.round(position.timestamp), field(c.altitude), field(c.altitudeAccuracy), field(c.accuracy)].join(','));
+  $('altitude').textContent = c.altitude === null ? 'אין' : c.altitude.toFixed(1) + ' מ׳';
+  $('accuracy').textContent = c.altitudeAccuracy === null ? 'אין' : c.altitudeAccuracy.toFixed(1) + ' מ׳';
+  $('message').textContent = c.altitude === null ? 'עדיין אין גובה. ודא שהטלפון רואה שמיים.' : 'מקליט.';
+  send();
+}
+
+function onError(error) {
+  $('message').textContent = error.code === error.PERMISSION_DENIED
+    ? 'אין הרשאת מיקום. אשר לדפדפן גישה למיקום מדויק ולחץ שוב.' : 'מחפש קליטת GPS…';
+  if (error.code === error.PERMISSION_DENIED) stop();
+}
+
+async function send() {
+  if (sending || unsent.length === 0) return;
+  sending = true;
+  const id = session;
+  try {
+    const batch = unsent.slice(0, 2000);
+    const response = await fetch(location.pathname + '/samples/' + id, { method: 'POST', body: batch.join('\n') });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const received = Number(await response.text());
+    unsent = unsent.filter(line => Number(line.split(',')[0]) >= received);
+  } catch (e) {
+    $('message').textContent = 'אין חיבור למחשב. הדגימות נשמרות כאן ויישלחו כשהחיבור יחזור. אל תסגור את הדף.';
+  }
+  sending = false;
+}
+
+async function keepScreenOn() {
+  if (watch === null || document.visibilityState !== 'visible') return;
+  try { lock = await navigator.wakeLock.request('screen'); }
+  catch (e) { $('message').textContent = 'לא ניתן להשאיר את המסך דולק אוטומטית. הארך את זמן כיבוי המסך בהגדרות.'; }
+}
+
+function start() {
+  if (unsent.length > 0) { $('message').textContent = 'עדיין נשלחות דגימות מההקלטה הקודמת. נסה שוב בעוד רגע.'; return; }
+  session = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+  sequence = 0;
+  started = Date.now();
+  watch = navigator.geolocation.watchPosition(onPosition, onError, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  $('toggle').textContent = 'עצור הקלטה';
+  $('toggle').className = 'stop';
+  $('message').textContent = 'מחפש קליטת GPS…';
+  keepScreenOn();
+}
+
+function stop() {
+  navigator.geolocation.clearWatch(watch);
+  watch = null;
+  if (lock) { lock.release(); lock = null; }
+  $('toggle').textContent = 'התחל הקלטה';
+  $('toggle').className = '';
+}
+
+$('toggle').onclick = () => {
+  if (watch === null) { start(); return; }
+  stop();
+  $('message').textContent = 'ההקלטה הסתיימה.';
+  send();
+};
+document.addEventListener('visibilitychange', keepScreenOn);
+window.addEventListener('beforeunload', e => { if (watch !== null || unsent.length > 0) e.preventDefault(); });
+setInterval(() => {
+  send();
+  $('waiting').textContent = unsent.length;
+  if (watch === null) return;
+  const s = Math.floor((Date.now() - started) / 1000);
+  $('elapsed').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  $('count').textContent = sequence;
+}, 1000);
+</script>
+</body>
+</html>
