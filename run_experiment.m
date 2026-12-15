@@ -53,6 +53,30 @@ writetable(results, fullfile(outDir, 'results.csv'));
 record = struct('matlab', version, 'config', cfg);
 writelines(jsonencode(record, 'PrettyPrint', true), fullfile(outDir, 'config_used.json'));
 
+%% Error at the required delay, over the uncertainty of the measured noise
+% Every row of walk_noise_refits.csv is a set of noise values that fits the walk.
+cases = readtable(fullfile(root, 'data', 'walk_noise_refits.csv'));
+ride = rides{2};
+speed_mps = [0; diff(ride.distance_m)] / T;
+evaluated = ride.time_s >= cfg.evaluationStart_s & speed_mps >= cfg.minSpeed_mps;
+requirement = table();
+for m = 1:numel(methods)
+    r = results(results.ride == "recorded" & results.method == methods(m), :);
+    [~, i] = min(abs(r.delay_s - cfg.requiredDelay_s));
+    stream = RandStream('mt19937ar', 'Seed', cfg.randomSeed);      % same noise for every estimator
+    rmse = zeros(height(cases), 1);
+    for c = 1:height(cases)
+        noise_m = simulateGpsNoise(numel(ride.time_s), cfg.noiseCaseTrials, T, table2struct(cases(c, :)), stream);
+        estimate = estimateSlope(methods(m), r.tuning(i), ride.altitude_m + noise_m, ride.distance_m, T, cfg);
+        rmse(c) = mean(100 * sqrt(mean((estimate(evaluated, :) - ride.slope(evaluated)).^2, 1)));
+    end
+    rmse = sort(rmse);
+    requirement(m, :) = table(methods(m), r.tuning(i), r.delay_s(i), r.rmse_mean_percent(i), ...
+        rmse(round(0.05 * end)), rmse(round(0.95 * end)), ...
+        'VariableNames', {'method', 'tuning', 'delay_s', 'rmse_percent', 'rmse_low_percent', 'rmse_high_percent'});
+end
+writetable(requirement, fullfile(outDir, 'requirement.csv'));
+
 %% Figures
 style.colors = ["#257de0", "#f47230", "#00b894"];   % one fixed color per estimator
 style.ink = "#191919"; style.muted = "#666666"; style.light = "#c2c2c2"; style.grid = "#e7e7e7";
@@ -74,6 +98,9 @@ for n = 1:numel(rides)
             labels(m), r.rmse_mean_percent(i), r.rmse_std_percent(i), r.tuning(i), r.delay_s(i), atEdge);
     end
 end
+
+fprintf('Recorded ride, at the required delay of %.0f s (5-95%% range from the noise measurement):\n', cfg.requiredDelay_s);
+disp(requirement);
 
 %% ---- Plot functions -------------------------------------------------------
 function plotProblem(ride, cfg, style, file)
@@ -168,7 +195,7 @@ f = figure('Visible', 'off', 'Color', 'w', 'Position', [0 0 900 800]);
 tl = tiledlayout(f, numel(methods), 1, 'TileSpacing', 'compact');
 for m = 1:numel(methods)
     r = results(results.method == methods(m), :);
-    [~, i] = min(abs(r.delay_s - cfg.exampleDelay_s));
+    [~, i] = min(abs(r.delay_s - cfg.requiredDelay_s));
     estimate = estimateSlope(methods(m), r.tuning(i), ride.measured_m(:, 1), ride.distance_m, cfg.sampleTime_s, cfg);
     ax = nexttile(tl);
     plot(ax, ride.time_s, 100 * ride.slope, 'Color', style.ink, 'LineWidth', 2); hold(ax, 'on');
