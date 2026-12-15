@@ -1,14 +1,17 @@
 function noise_m = simulateGpsNoise(numSamples, numTrials, sampleTime_s, noise, stream)
-%SIMULATEGPSNOISE Altitude error: white noise plus slow drift, one column per trial.
-%   The drift is a first-order Gauss-Markov process:
-%       d[k] = a*d[k-1] + w[k],  a = exp(-T/tau),  var(w) = (1 - a^2)*driftStd^2
-%   d[1] is drawn from the steady-state distribution, so the variance is constant.
+%SIMULATEGPSNOISE Altitude error, one column per trial.
+%   Slowly varying random error (first-order Gauss-Markov with correlationTime_s),
+%   smoothed by a second first-order filter (smoothingTime_s), because the GPS
+%   receiver already smooths its altitude output. Scaled to the variance std_m^2.
 
-a = exp(-sampleTime_s / noise.driftTimeConstant_s);
-w = randn(stream, numSamples, numTrials) * noise.driftStd_m;
-w(2:end, :) = w(2:end, :) * sqrt(1 - a^2);
-drift_m = filter(1, [1, -a], w);
+a = exp(-sampleTime_s / noise.correlationTime_s);
+b = exp(-sampleTime_s / noise.smoothingTime_s);      % 0 when there is no smoothing
+assert(a > b, "The correlation time must be longer than the smoothing time");
 
-white_m = randn(stream, numSamples, numTrials) * noise.whiteStd_m;
-noise_m = drift_m + white_m;
+% Start-up samples are dropped, so the variance is constant from the first sample.
+startUp = ceil(10 * noise.correlationTime_s / sampleTime_s);
+w = randn(stream, startUp + numSamples, numTrials);
+n = filter(1, [1, -b], filter(1, [1, -a], w));
+variance = (a / (1 - a^2) - b / (1 - b^2)) / ((a - b) * (1 - a * b));
+noise_m = n(startUp + 1:end, :) * noise.std_m / sqrt(variance);
 end
