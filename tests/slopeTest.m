@@ -109,24 +109,52 @@ verifyEqual(testCase, measureDelay("kalman", q, v, 1, cfg), expected, 'AbsTol', 
 end
 
 function testNoiseHasRequestedStatistics(testCase)
-cfg = testCase.TestData.cfg;
-stream = RandStream('mt19937ar', 'Seed', 7);
-n = simulateGpsNoise(400, 20000, 1, cfg.noise, stream);
-variance = cfg.noise.whiteStd_m^2 + cfg.noise.driftStd_m^2;
-verifyEqual(testCase, mean(n(1, :).^2), variance, 'RelTol', 0.05);      % no start-up transient
-verifyEqual(testCase, mean(n(end, :).^2), variance, 'RelTol', 0.05);
-lag = 60;
-expected = cfg.noise.driftStd_m^2 * exp(-lag / cfg.noise.driftTimeConstant_s);
-verifyEqual(testCase, mean(n(300, :) .* n(300 - lag, :)), expected, 'RelTol', 0.1);
+% Variance is constant from the first sample, and changes follow noiseChange.
+for smoothingTime_s = [0, 5]
+    noise = struct('std_m', 2, 'correlationTime_s', 60, 'smoothingTime_s', smoothingTime_s);
+    n = simulateGpsNoise(200, 40000, 1, noise, RandStream('mt19937ar', 'Seed', 7));
+    verifyEqual(testCase, mean(n(1, :).^2), 4, 'RelTol', 0.05);
+    verifyEqual(testCase, mean(n(end, :).^2), 4, 'RelTol', 0.05);
+    for lag = [1, 5, 60]
+        verifyEqual(testCase, mean((n(1 + lag, :) - n(1, :)).^2), noiseChange(noise, lag, 1), 'RelTol', 0.05);
+    end
+end
+end
+
+function testNoiseWithoutSmoothingIsExponential(testCase)
+noise = struct('std_m', 2, 'correlationTime_s', 60, 'smoothingTime_s', 0);
+lags = [1, 10, 100];
+verifyEqual(testCase, noiseChange(noise, lags, 1), 8 * (1 - exp(-lags / 60)), 'RelTol', 1e-10);
 end
 
 function testNoiseFitRecoversKnownValues(testCase)
 cfg = testCase.TestData.cfg;
-stream = RandStream('mt19937ar', 'Seed', 3);
-fit = estimateNoise(simulateGpsNoise(200000, 1, 1, cfg.noise, stream), 1, cfg.recording.maxLag_s);
-verifyEqual(testCase, fit.whiteStd_m, cfg.noise.whiteStd_m, 'RelTol', 0.05);
-verifyEqual(testCase, fit.driftStd_m, cfg.noise.driftStd_m, 'RelTol', 0.05);
-verifyEqual(testCase, fit.driftTimeConstant_s, cfg.noise.driftTimeConstant_s, 'RelTol', 0.1);
+true_ = struct('std_m', 2.5, 'correlationTime_s', 80, 'smoothingTime_s', 4);
+stats.change_m2 = noiseChange(true_, cfg.walk.lags_s, 1);
+stats.noiseStd_m = true_.std_m;
+fit = fitNoise(stats, cfg.walk.lags_s, 1);
+verifyEqual(testCase, cell2mat(struct2cell(fit)), cell2mat(struct2cell(true_)), 'RelTol', 0.01);
+end
+
+function testRevisitsCancelTheRoad(testCase)
+% Out-and-back walk over a hilly road: the statistics must show only the noise.
+cfg = testCase.TestData.cfg;
+t = (0:1229)';
+position_m = 1.33 * min(t, 1229 - t);
+road_m = 8 * sin(position_m / 120) + 3 * sin(position_m / 35);
+noise = struct('std_m', 2, 'correlationTime_s', 60, 'smoothingTime_s', 5);
+n = simulateGpsNoise(numel(t), 200, 1, noise, RandStream('mt19937ar', 'Seed', 2));
+lags = [1, 5, 20];
+change = zeros(200, 3);
+variance = zeros(200, 1);
+for i = 1:200
+    track = struct('time_s', t, 'x_m', position_m, 'y_m', 0 * t, 'altitude_m', road_m + n(:, i));
+    s = revisitStatistics(track, cfg.walk, lags);
+    change(i, :) = s.change_m2;
+    variance(i) = s.noiseStd_m^2;
+end
+verifyEqual(testCase, mean(change), noiseChange(noise, lags, 1), 'RelTol', 0.1);
+verifyEqual(testCase, mean(variance), noise.std_m^2, 'RelTol', 0.2);
 end
 
 function testNmeaReader(testCase)
@@ -135,15 +163,16 @@ file = [tempname, '.txt'];
 cleanup = onCleanup(@() delete(file));
 writelines(["# header", ...
     "NMEA,$GPGGA,235958.00,,,,,0,00,,,M,,M,,*66,1", ...
-    "NMEA,$GPGGA,235959.00,0000.0,N,00000.0,E,1,12,0.8,206.1,M,18.0,M,,*5B,2", ...
-    "NMEA,$GPGGA,235959.00,0000.0,N,00000.0,E,1,12,0.8,206.1,M,18.0,M,,*5B,2", ...
+    "NMEA,$GPGGA,235959.00,0000.0000,N,00000.0000,E,1,12,0.8,206.1,M,18.0,M,,*5B,2", ...
+    "NMEA,$GPGGA,235959.00,0000.0000,N,00000.0000,E,1,12,0.8,206.1,M,18.0,M,,*5B,2", ...
     "NMEA,$GPRMC,235959.00,A,0000.0,N,00000.0,E,0.0,,121226,,,A*5B,2", ...
-    "NMEA,$GPGGA,000000.00,0000.0,N,00000.0,E,1,12,0.8,206.4,M,18.0,M,,*5B,3"], file);
-rec = readNmeaAltitude(file);
-verifyEqual(testCase, rec.time_s, [0; 1], 'AbsTol', 1e-9);
-verifyEqual(testCase, rec.altitude_m, [206.1; 206.4], 'AbsTol', 1e-9);
+    "NMEA,$GPGGA,000001.00,0000.0060,N,00000.0120,W,1,12,0.8,206.5,M,18.0,M,,*5B,3"], file);
+track = readNmeaTrack(file, 0, 5);
+verifyEqual(testCase, track.time_s, [0; 1; 2], 'AbsTol', 1e-9);
+verifyEqual(testCase, track.altitude_m, [206.1; 206.3; 206.5], 'AbsTol', 1e-9);
+verifyEqual(testCase, track.y_m(end), 1e-4 * pi / 180 * 6371000, 'AbsTol', 1e-6);
+verifyEqual(testCase, track.x_m(end), -2e-4 * pi / 180 * 6371000, 'AbsTol', 1e-6);
 end
-
 function testRideAltitudeMatchesSlopes(testCase)
 cfg = testCase.TestData.cfg;
 ride = simulateRide(cfg.rideSegments, cfg.speed_mps, cfg.sampleTime_s);
