@@ -173,6 +173,40 @@ verifyEqual(testCase, track.altitude_m, [206.1; 206.3; 206.5], 'AbsTol', 1e-9);
 verifyEqual(testCase, track.y_m(end), 1e-4 * pi / 180 * 6371000, 'AbsTol', 1e-6);
 verifyEqual(testCase, track.x_m(end), -2e-4 * pi / 180 * 6371000, 'AbsTol', 1e-6);
 end
+
+function testSlopeMapRecoversConstantSlope(testCase)
+% Changing speed, a stop, and positions that step backwards must not bend the map.
+distance_m = [5 * (0:400)'; 2000 * ones(60, 1); 2000 + 9 * (1:200)'];
+distance_m(100) = distance_m(98);
+map = learnSlopeMap(distance_m, 0.06 * distance_m, (0:2:3800)', 200);
+middle = map.distance_m > 200 & map.distance_m < 3600;
+verifyEqual(testCase, map.slope(middle), 0.06 * ones(nnz(middle), 1), 'AbsTol', 1e-9);
+end
+
+function testSlopeMapHasNoDelay(testCase)
+% On a symmetric hill the learned slope must be zero exactly at the top.
+distance_m = (0:4000)';
+map = learnSlopeMap(distance_m, 50 * exp(-((distance_m - 2000) / 400).^2), (0:2:4000)', 400);
+verifyEqual(testCase, interp1(map.distance_m, map.slope, 2000), 0, 'AbsTol', 1e-9);
+end
+
+function testSlopeMapErrorFallsWithMoreRides(testCase)
+% Independent rides on a flat road: the error must fall with the square root.
+cfg = testCase.TestData.cfg;
+stream = RandStream('mt19937ar', 'Seed', 3);
+distance_m = cfg.speed_mps * (0:3000)';
+grid_m = (0:2:distance_m(end))';
+variance = zeros(200, 2); counts = [1, 4];
+for c = 1:2
+    for i = 1:200
+        n = simulateGpsNoise(numel(distance_m), counts(c), 1, cfg.noise, stream);
+        map = learnSlopeMap(repmat(distance_m, 1, counts(c)), n, grid_m, 400);
+        variance(i, c) = mean(map.slope.^2);
+    end
+end
+verifyEqual(testCase, sqrt(mean(variance(:, 1)) / mean(variance(:, 2))), 2, 'RelTol', 0.05);
+end
+
 function testRideAltitudeMatchesSlopes(testCase)
 cfg = testCase.TestData.cfg;
 ride = simulateRide(cfg.rideSegments, cfg.speed_mps, cfg.sampleTime_s);
