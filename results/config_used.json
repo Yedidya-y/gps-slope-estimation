@@ -199,6 +199,21 @@
         "smoothingTime_s": 5.19
       }
     },
+    "repeats": {
+      "numRides": [
+        1,
+        2,
+        4
+      ],
+      "minReferenceRides": 4,
+      "numDraws": 20,
+      "numResamples": 2000,
+      "exampleRide": 19,
+      "exampleRoute_m": [
+        14000,
+        18000
+      ]
+    },
     "minSpeed_mps": 1,
     "numTrials": 200,
     "randomSeed": 1,
