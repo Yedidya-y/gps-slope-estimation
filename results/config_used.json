@@ -172,6 +172,33 @@
       "measurementStd_m": 1.96,
       "initialSlopeStd": 0.1
     },
+    "map": {
+      "grid_m": 2,
+      "window_m": [
+        100,
+        150,
+        200,
+        300,
+        400,
+        600,
+        800,
+        1200
+      ],
+      "chosenWindow_m": 400,
+      "numRides": [
+        1,
+        2,
+        4,
+        8
+      ],
+      "numTrials": 50,
+      "noiseCaseTrials": 10,
+      "position": {
+        "std_m": 5,
+        "correlationTime_s": 54.2,
+        "smoothingTime_s": 5.19
+      }
+    },
     "minSpeed_mps": 1,
     "numTrials": 200,
     "randomSeed": 1,
