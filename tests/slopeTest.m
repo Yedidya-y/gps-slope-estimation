@@ -207,6 +207,37 @@ end
 verifyEqual(testCase, sqrt(mean(variance(:, 1)) / mean(variance(:, 2))), 2, 'RelTol', 0.05);
 end
 
+function testRepeatErrorsMatchAddedNoise(testCase)
+% Twelve rides on a known road. Without noise only the smoothing differences are
+% left. Noise added to the rides must raise the error by its own known size.
+cfg = testCase.TestData.cfg;
+cfg.repeats.numDraws = 2;
+stream = RandStream('mt19937ar', 'Seed', 4);
+route_m = (0:5:6000)';
+road_m = 20 * sin(route_m / 300);
+noise = struct('std_m', 1, 'correlationTime_s', 60, 'smoothingTime_s', 5);
+n = simulateGpsNoise(numel(route_m), 12, 1, noise, stream);
+for k = 12:-1:1
+    quiet(k) = struct('ride', k, 'ridden_m', route_m, 'route_m', route_m, 'altitude_m', road_m);
+    noisy(k) = quiet(k); noisy(k).altitude_m = road_m + n(:, k);
+end
+rmse = @(s, c) sqrt(sum(s, 1) / sum(c));
+[s, c] = repeatErrors(quiet, 10, cfg); without = rmse(s, c);
+[s, c] = repeatErrors(noisy, 10, cfg); with = rmse(s, c);
+verifyEqual(testCase, without(1), 20 / 300 / sqrt(2), 'RelTol', 0.1);      % sine slope
+verifyLessThan(testCase, without(3:end - 1), 0.005);
+added = estimateSlope("average", 10, n, route_m, 1, cfg);
+expected = sqrt(mean(added(30:end, :).^2, 'all'));
+verifyEqual(testCase, sqrt(with(2)^2 - without(2)^2), expected, 'RelTol', 0.15);
+end
+
+function testRepeatedRidesHaveNoLocation(testCase)
+file = fullfile(fileparts(fileparts(mfilename('fullpath'))), 'data', 'repeat_rides.csv');
+raw = readtable(file);
+verifyEqual(testCase, raw.Properties.VariableNames, {'ride', 'section', 'time_s', 'ridden_m', 'route_m', 'altitude_m'});
+verifyGreaterThanOrEqual(testCase, min(raw{:, {'time_s', 'ridden_m', 'route_m'}}, [], 'all'), 0);
+end
+
 function testRideAltitudeMatchesSlopes(testCase)
 cfg = testCase.TestData.cfg;
 ride = simulateRide(cfg.rideSegments, cfg.speed_mps, cfg.sampleTime_s);
