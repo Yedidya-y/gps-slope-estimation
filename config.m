@@ -53,6 +53,14 @@ cfg.map.position.std_m             = 5;
 cfg.map.position.correlationTime_s = cfg.noise.correlationTime_s;
 cfg.map.position.smoothingTime_s   = cfg.noise.smoothingTime_s;
 
+% ---- Real repeated rides on one route (analyze_repeats.m) --------------------
+cfg.repeats.numRides          = [1 2 4];   % earlier rides in the map
+cfg.repeats.minReferenceRides = 4;         % rides averaged into the reference, at least
+cfg.repeats.numDraws          = 20;        % random choices of the earlier rides
+cfg.repeats.numResamples      = 2000;      % for the uncertainty over rides
+cfg.repeats.exampleRide       = 19;
+cfg.repeats.exampleRoute_m    = [14000, 18000];   % part of the route to plot
+
 % Distance per step is never taken as less than this speed, to avoid dividing by
 % almost zero. Slower samples are also left out of the error.
 cfg.minSpeed_mps = 1;
