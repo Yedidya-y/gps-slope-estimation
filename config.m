@@ -41,6 +41,18 @@ cfg.kalman.slopeWalk_perSqrtS    = logspace(-3.5, -0.5, 25);
 cfg.kalman.measurementStd_m      = cfg.noise.std_m;
 cfg.kalman.initialSlopeStd       = 0.1;
 
+% ---- Slope map learned from earlier rides on the same route ------------------
+cfg.map.grid_m          = 2;
+cfg.map.window_m        = [100 150 200 300 400 600 800 1200];    % smoothing windows to sweep
+cfg.map.chosenWindow_m  = 400;    % close to the lowest error for 1 to 4 rides
+cfg.map.numRides        = [1 2 4 8];
+cfg.map.numTrials       = 50;
+cfg.map.noiseCaseTrials = 10;     % trials for each possible set of noise values
+% Position error along the route: ASSUMED, not measured. Same form as the altitude noise.
+cfg.map.position.std_m             = 5;
+cfg.map.position.correlationTime_s = cfg.noise.correlationTime_s;
+cfg.map.position.smoothingTime_s   = cfg.noise.smoothingTime_s;
+
 % Distance per step is never taken as less than this speed, to avoid dividing by
 % almost zero. Slower samples are also left out of the error.
 cfg.minSpeed_mps = 1;

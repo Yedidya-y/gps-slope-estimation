@@ -1,6 +1,7 @@
 %RUN_EXPERIMENT Compare slope estimators on rides with known slope.
 %   Ride 1 is synthetic, with constant slopes and speed. Ride 2 uses the route
 %   and speed of a recorded ride. Both get the same simulated GPS noise model.
+%   The recorded ride is also used to test a slope map learned from earlier rides.
 %   Writes a results table and figures to the results folder.
 
 root = fileparts(mfilename('fullpath'));
@@ -77,6 +78,40 @@ for m = 1:numel(methods)
 end
 writetable(requirement, fullfile(outDir, 'requirement.csv'));
 
+%% Slope map: learn the route from earlier rides, then read the slope by position
+% Every earlier ride gets its own altitude and position noise. The window is swept
+% at the fitted noise; the chosen window is then tested over its uncertainty.
+percentError = @(estimate) 100 * sqrt(mean((estimate(evaluated) - ride.slope(evaluated)).^2));
+stream = RandStream('mt19937ar', 'Seed', cfg.randomSeed);
+sweep = zeros(numel(cfg.map.numRides), numel(cfg.map.window_m), cfg.map.numTrials);
+for r = 1:numel(cfg.map.numRides)
+    for k = 1:cfg.map.numTrials
+        slopes = mapSlopes(ride, cfg.map.numRides(r), cfg.map.window_m, cfg.noise, cfg, stream);
+        for w = 1:numel(cfg.map.window_m), sweep(r, w, k) = percentError(slopes(:, w)); end
+    end
+end
+[windowGrid, ridesGrid] = meshgrid(cfg.map.window_m, cfg.map.numRides);
+mapSweep = table(ridesGrid(:), windowGrid(:), reshape(mean(sweep, 3), [], 1), reshape(std(sweep, 0, 3), [], 1), ...
+    'VariableNames', {'earlier_rides', 'window_m', 'rmse_mean_percent', 'rmse_std_percent'});
+writetable(sortrows(mapSweep, {'earlier_rides', 'window_m'}), fullfile(outDir, 'slope_map_sweep.csv'));
+
+mapSummary = table();
+for r = 1:numel(cfg.map.numRides)
+    rmse = zeros(height(cases), 1);
+    for c = 1:height(cases)
+        for k = 1:cfg.map.noiseCaseTrials
+            rmse(c) = rmse(c) + percentError(mapSlopes(ride, cfg.map.numRides(r), cfg.map.chosenWindow_m, ...
+                table2struct(cases(c, :)), cfg, stream)) / cfg.map.noiseCaseTrials;
+        end
+    end
+    rmse = sort(rmse);
+    atFit = mapSweep.earlier_rides == cfg.map.numRides(r) & mapSweep.window_m == cfg.map.chosenWindow_m;
+    mapSummary(r, :) = table(cfg.map.numRides(r), cfg.map.chosenWindow_m, mapSweep.rmse_mean_percent(atFit), ...
+        rmse(round(0.05 * end)), rmse(round(0.95 * end)), ...
+        'VariableNames', {'earlier_rides', 'window_m', 'rmse_percent', 'rmse_low_percent', 'rmse_high_percent'});
+end
+writetable(mapSummary, fullfile(outDir, 'slope_map.csv'));
+
 %% Figures
 style.colors = ["#257de0", "#f47230", "#00b894"];   % one fixed color per estimator
 style.ink = "#191919"; style.muted = "#666666"; style.light = "#c2c2c2"; style.grid = "#e7e7e7";
@@ -85,6 +120,8 @@ plotSpectrum(rides{1}, cfg, style, fullfile(outDir, '2_spectrum.png'));
 plotRecordedRide(rides{2}, cfg, style, fullfile(outDir, '3_recorded_ride.png'));
 plotTradeoff(results, rideNames, rideTitles, methods, labels, style, fullfile(outDir, '4_tradeoff.png'));
 plotExamples(results(results.ride == "recorded", :), methods, labels, rides{2}, cfg, style, fullfile(outDir, '5_examples.png'));
+
+plotSlopeMap(mapSummary, requirement(requirement.method == "average", :), ride, cfg, style, fullfile(outDir, '7_slope_map.png'));
 
 %% Summary
 for n = 1:numel(rides)
@@ -101,6 +138,25 @@ end
 
 fprintf('Recorded ride, at the required delay of %.0f s (5-95%% range from the noise measurement):\n', cfg.requiredDelay_s);
 disp(requirement);
+fprintf('Recorded ride, slope map learned from earlier rides, no delay:\n');
+disp(mapSummary);
+
+%% ---- Slope map of one trial ------------------------------------------------
+function slopes = mapSlopes(ride, numRides, windows_m, noise, cfg, stream)
+% Slope that the display would show on a new ride, one column per window.
+T = cfg.sampleTime_s;
+n = numel(ride.time_s);
+grid_m = (0:cfg.map.grid_m:ride.distance_m(end))';
+altitude_m = ride.altitude_m + simulateGpsNoise(n, numRides, T, noise, stream);
+position_m = ride.distance_m + simulateGpsNoise(n, numRides, T, cfg.map.position, stream);
+now_m      = ride.distance_m + simulateGpsNoise(n, 1, T, cfg.map.position, stream);
+now_m      = min(max(now_m, 0), grid_m(end));
+slopes = zeros(n, numel(windows_m));
+for w = 1:numel(windows_m)
+    map = learnSlopeMap(position_m, altitude_m, grid_m, windows_m(w));
+    slopes(:, w) = interp1(map.distance_m, map.slope, now_m);
+end
+end
 
 %% ---- Plot functions -------------------------------------------------------
 function plotProblem(ride, cfg, style, file)
@@ -205,6 +261,34 @@ for m = 1:numel(methods)
     title(ax, sprintf('%s, tuning %.3g, delay %.1f s', labels(m), r.tuning(i), r.delay_s(i)));
 end
 xlabel(ax, 'Time [s]');
+save_(f, file);
+end
+
+function plotSlopeMap(summary, average, ride, cfg, style, file)
+mapColor = "#b4532a";
+f = figure('Visible', 'off', 'Color', 'w', 'Position', [0 0 1100 480]);
+tl = tiledlayout(f, 1, 5, 'TileSpacing', 'compact');
+ax = nexttile(tl, [1 2]); hold(ax, 'on');
+x = 1:height(summary);
+errorbar(ax, 0, average.rmse_percent, average.rmse_percent - average.rmse_low_percent, average.rmse_high_percent - average.rmse_percent, ...
+    'o', 'Color', style.colors(1), 'MarkerFaceColor', style.colors(1), 'MarkerSize', 8, 'LineWidth', 2);
+errorbar(ax, x, summary.rmse_percent, summary.rmse_percent - summary.rmse_low_percent, summary.rmse_high_percent - summary.rmse_percent, ...
+    'o', 'Color', mapColor, 'MarkerFaceColor', mapColor, 'MarkerSize', 8, 'LineWidth', 2);
+xticks(ax, [0, x]); xticklabels(ax, ["No map", string(summary.earlier_rides')]); xtickangle(ax, 0);
+xlim(ax, [-0.5, height(summary) + 0.5]); ylim(ax, [0, 5]);
+xlabel(ax, 'Earlier rides on the route'); ylabel(ax, 'RMS slope error [% slope]');
+title(ax, 'Error, with 5-95% range'); format_(ax, style);
+
+ax = nexttile(tl, [1 3]); hold(ax, 'on');
+stream = RandStream('mt19937ar', 'Seed', cfg.randomSeed);
+filtered = estimateSlope("average", average.tuning, ride.measured_m(:, 1), ride.distance_m, cfg.sampleTime_s, cfg);
+learned = mapSlopes(ride, 1, cfg.map.chosenWindow_m, cfg.noise, cfg, stream);
+plot(ax, ride.time_s, 100 * filtered, 'Color', style.colors(1), 'LineWidth', 1.2);
+plot(ax, ride.time_s, 100 * learned, 'Color', mapColor, 'LineWidth', 2.2);
+plot(ax, ride.time_s, 100 * ride.slope, 'Color', style.ink, 'LineWidth', 2);
+legend(ax, ["Moving average", "Map after one ride", "Reference"], 'Location', 'southwest', 'Box', 'off', 'Orientation', 'horizontal');
+xlim(ax, cfg.exampleWindow_s); ylim(ax, [-25, 25]); xlabel(ax, 'Time [s]'); ylabel(ax, 'Slope [%]');
+title(ax, 'Part of the recorded ride'); format_(ax, style);
 save_(f, file);
 end
 

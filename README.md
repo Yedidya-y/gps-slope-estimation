@@ -1,6 +1,6 @@
 # Estimating road slope from noisy GPS altitude
 
-How accurately, and how quickly, can a bike computer estimate road slope from GPS altitude? This project compares three filters on two rides where the true slope is known. The chosen filter is meant for the [ESP32 Smart Bike Computer](https://github.com/Yedidya-y/Bike_Computer_V1).
+How accurately, and how quickly, can a bike computer estimate road slope from GPS altitude? This project compares three filters on two rides where the true slope is known, and then tests a slope map learned from earlier rides on the same route. The chosen filter is meant for the [ESP32 Smart Bike Computer](https://github.com/Yedidya-y/Bike_Computer_V1).
 
 **Status:** work in progress. GPS noise was measured with a phone, not yet with the GPS module of the bike computer.
 
@@ -37,6 +37,16 @@ The noise occupies the same frequencies as the slope itself, so no linear filter
 - **Error** is the RMS difference from the true slope, including the effect of delay.
 - **Delay** is the group delay at zero frequency, at the median speed of the ride.
 
+### Slope map learned from earlier rides
+
+On a route that was already ridden, the slope does not have to be computed live:
+
+1. During every ride, store altitude against distance along the route.
+2. After the ride, average the stored rides and smooth the altitude over 400 m. The whole ride is known by then, so the smoothing uses the road on both sides of every point and adds no delay.
+3. On the next ride, read the slope from the map by position.
+
+The map is tested on the recorded ride. Every earlier ride gets its own simulated altitude noise, and its position along the route has an error of 5 m (standard deviation). The position error is an assumption, not a measurement.
+
 ## Measuring the GPS noise
 
 The altitude error was measured on a 23-minute walk with a phone (Samsung Galaxy A57), logging NMEA with [GPSTest](https://github.com/barbeau/gpstest). There was no reference altitude. Instead, the analysis uses places that were passed twice: the road altitude is the same both times, so the difference between the two readings contains only GPS error.
@@ -72,9 +82,27 @@ The range covers the uncertainty of the noise measurement. For comparison, unfil
 
 All values are in [results/results.csv](results/results.csv) and [results/requirement.csv](results/requirement.csv).
 
+### Slope map
+
+![Error of the slope map, and part of the recorded ride](results/7_slope_map.png)
+
+Recorded ride, simulated noise:
+
+| Earlier rides on the route | Delay | RMS slope error | 5-95% range |
+| --- | --- | --- | --- |
+| None (moving average) | 5.0 s | 3.2% | 1.9-4.3% |
+| 1 | none | 1.2% | 0.9-1.6% |
+| 2 | none | 1.0% | 0.8-1.2% |
+| 4 | none | 0.9% | 0.8-1.0% |
+| 8 | none | 0.9% | 0.8-0.9% |
+
+Most of the improvement comes from smoothing after the ride, which needs only one earlier ride. With more rides the error approaches about 0.8%, because the 400 m window also smooths the road itself. With 4 or 8 rides a shorter window is better: [results/slope_map_sweep.csv](results/slope_map_sweep.csv) has the error for every window.
+
 ## Conclusions
 
-I chose a 10-sample moving average, because it is almost as accurate as the Kalman filter and much simpler. Stronger filtering reduces the error but delays the display, and an error of about 1.8% remains even at a delay of 45 s, because the GPS error changes as slowly as the slope itself. The next step is therefore to test a barometric pressure sensor, not a more complex filter.
+I chose a 10-sample moving average, because it is almost as accurate as the Kalman filter and much simpler. Stronger filtering reduces the error but delays the display, and an error of about 1.8% remains even at a delay of 45 s, because the GPS error changes as slowly as the slope itself.
+
+A more complex filter is therefore not the solution, but memory helps. On a route that was already ridden once, the slope map lowers the simulated error from 3.2% to 1.2% and has no delay. On a new route the moving average is still needed, and there a barometric pressure sensor is the next thing to test.
 
 ## Limitations
 
@@ -83,6 +111,8 @@ I chose a 10-sample moving average, because it is almost as accurate as the Kalm
 - Distance travelled is known without error. On the bike it would come from the wheel sensor.
 - The reference slope of the recorded ride is realistic, but it is not a survey of the road.
 - The Kalman filter treats the altitude error as white noise, which does not match the measurement.
+- The slope map results come from simulation. They assume that the GPS errors of different rides are independent. An error that repeats at the same place on every ride would not average out.
+- The slope map also needs the bike computer to recognize the route and the position on it, which is not part of this project.
 
 ## Running it
 
@@ -100,6 +130,8 @@ To measure noise on another walk, record NMEA with GPSTest on a route that passe
 ## Next steps
 
 - [x] Choose a filter and tuning, and explain the choice
+- [x] Test a slope map learned from earlier rides, in simulation
+- [ ] Test the slope map on real repeated rides
 - [ ] Repeat the noise measurement with the GPS module of the bike computer
 - [ ] Compare with a barometric pressure sensor
 - [ ] Implement the chosen method on the ESP32
